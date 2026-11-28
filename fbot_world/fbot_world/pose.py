@@ -59,6 +59,15 @@ class PosePlugin(WorldPlugin):
     (0.2, 1.0, 0.8, 0.45),   # teal
   ]
 
+  POSE_COLORS = [
+    (1.0, 0.3, 0.3, 1.0),    # red
+    (0.3, 0.9, 0.3, 1.0),    # green
+    (0.3, 0.5, 1.0, 1.0),    # blue
+    (1.0, 0.8, 0.2, 1.0),    # amber
+    (0.9, 0.3, 0.9, 1.0),    # magenta
+    (0.2, 0.9, 0.9, 1.0),    # cyan
+  ]
+
   def __init__(self, node_name: str = 'pose'):
     """
     @brief: Constructor for PosePlugin.
@@ -86,7 +95,9 @@ class PosePlugin(WorldPlugin):
     self.rooms_vertices_server = self.create_service(GetRoomsVertices, '/fbot_world/get_rooms_vertices', self.getRoomsVertices)
 
     # Publish once after a short delay so RViz has time to subscribe
-    self.create_timer(1.0, self._publish_debug_markers_once)
+    # Republish periodically: RViz may start after this node (or miss the latched message
+    # with some RMW), so a single publication is not enough.
+    self.create_timer(self.marker_period, self._republish_debug_markers)
 
     self.timer_checagem = self.create_timer(5.0, self.timerReadYamlFile)
     self.get_logger().info(f"Pose node started!!!")
@@ -169,15 +180,38 @@ class PosePlugin(WorldPlugin):
   def _centroid(self, polygon: list) -> tuple:
     return marker_utils.centroid(polygon)
 
-  def _publish_debug_markers_once(self):
+  def _republish_debug_markers(self):
+    self._publish_debug_markers_once(clear=False)
+
+  def _publish_debug_markers_once(self, clear: bool = True):
     """
     @brief: Builds and publishes a MarkerArray covering all rooms and their
             sub-areas (objects) loaded from the YAML file. Called once via timer.
     """
     marker_array = MarkerArray()
+    # DELETEALL first so a reload leaves no stale markers from the previous YAML
+    if clear:
+      marker_array.markers.append(marker_utils.delete_all_marker())
     marker_id = 0
 
-    rooms = self.targets.get('rooms', {})
+    # Poses: arrow with the orientation + label "group/name"
+    poses = self.targets.get('poses') or {}
+    n_poses = 0
+    for group_idx, (group, group_poses) in enumerate(poses.items()):
+      if not isinstance(group_poses, dict):
+        continue
+      color = self.POSE_COLORS[group_idx % len(self.POSE_COLORS)]
+      for name, pose in group_poses.items():
+        if not isinstance(pose, dict) or 'px' not in pose or 'py' not in pose:
+          continue
+        marker_array.markers.append(marker_utils.pose_arrow(pose, marker_id, f'pose_{group}', color))
+        marker_array.markers.append(
+          marker_utils.text_marker(f"{group}/{name}", (pose['px'], pose['py']), marker_id,
+                                   f'pose_{group}', z=float(pose.get('pz', 0.0)) + 0.3, text_size=0.15))
+        marker_id += 1
+        n_poses += 1
+
+    rooms = self.targets.get('rooms') or {}
     for room_idx, (room_name, room_data) in enumerate(rooms.items()):
       room_color = self.ROOM_COLORS[room_idx % len(self.ROOM_COLORS)]
       room_vertices = room_data.get('vertices', [])
@@ -203,7 +237,7 @@ class PosePlugin(WorldPlugin):
         marker_id += 1
 
       # Sub-areas (objects) inside the room
-      objects = room_data.get('objects', {})
+      objects = room_data.get('objects') or {}
       if objects: 
       
         for obj_idx, (obj_name, obj_vertices) in enumerate(objects.items()):
@@ -229,17 +263,8 @@ class PosePlugin(WorldPlugin):
           marker_id += 1
 
     self.marker_pub.publish(marker_array)
-    self.get_logger().info(f"Published {len(marker_array.markers)} debug markers ({len(rooms)} rooms).")
-
-    # Cancel timer so we only publish once (markers persist forever)
-    self._debug_timer.cancel()
-
-  # Store timer ref so we can cancel it inside the callback
-  def create_timer(self, period, callback):
-    timer = super().create_timer(period, callback)
-    if callback == self._publish_debug_markers_once:
-      self._debug_timer = timer
-    return timer
+    if clear:
+      self.get_logger().info(f"Published debug markers from '{self.config_file_name}': {n_poses} poses, {len(rooms)} rooms.")
 
   # ------------------------------------------------------------------
   # Existing methods (unchanged)
@@ -283,12 +308,14 @@ class PosePlugin(WorldPlugin):
     @brief: Declares parameters for the PosePlugin node.
     """
     self.declare_parameter('config_file_name', 'pose')
+    self.declare_parameter('marker_period', 2.0)
   
   def readParameters(self):
     """
     @brief: Reads parameters for the PosePlugin node.
     """
     self.config_file_name = self.get_parameter('config_file_name').get_parameter_value().string_value
+    self.marker_period = self.get_parameter('marker_period').get_parameter_value().double_value
 
   def readSize(self, group_set: str, key: str):
     '''
@@ -588,6 +615,8 @@ class PosePlugin(WorldPlugin):
     """
     self.loadTargets()
     self.setStaticPose(clear_old=True)
+    if hasattr(self, 'marker_pub'):
+      self._publish_debug_markers_once()
 
 
 

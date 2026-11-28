@@ -181,6 +181,39 @@ def point_spheres(
     return m
 
 
+def pose_arrow(
+    pose: dict,
+    marker_id: int,
+    ns: str,
+    color: tuple,
+    length: float = 0.5,
+    frame: str = 'map',
+) -> Marker:
+    '''
+    @brief Creates an ARROW marker at a pose stored as {px,py,pz,ox,oy,oz,ow}, pointing
+    along the pose's x axis (the robot heading).
+    '''
+    m = Marker()
+    m.header.frame_id = frame
+    m.ns = ns + '_arrows'
+    m.id = marker_id
+    m.type = Marker.ARROW
+    m.action = Marker.ADD
+    m.pose.position.x = float(pose.get('px', 0.0))
+    m.pose.position.y = float(pose.get('py', 0.0))
+    m.pose.position.z = float(pose.get('pz', 0.0)) + 0.05
+    m.pose.orientation.x = float(pose.get('ox', 0.0))
+    m.pose.orientation.y = float(pose.get('oy', 0.0))
+    m.pose.orientation.z = float(pose.get('oz', 0.0))
+    m.pose.orientation.w = float(pose.get('ow', 1.0))
+    m.scale.x = length
+    m.scale.y = 0.09
+    m.scale.z = 0.09
+    m.color = make_color(color)
+    m.lifetime = lifetime_forever()
+    return m
+
+
 def delete_all_marker(frame: str = 'map') -> Marker:
     '''@brief A DELETEALL marker; prepend to a MarkerArray to clear stale markers.'''
     m = Marker()
